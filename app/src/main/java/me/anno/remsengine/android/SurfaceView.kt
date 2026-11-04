@@ -23,9 +23,9 @@ class SurfaceView(private val ctx: MainActivity) : GLSurfaceView(ctx) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val index = event.actionIndex
         val pid = event.getPointerId(index)
-        val isMouse = pid == 0 && event.pointerCount == 1
-        val x = event.x
-        val y = event.y
+        val isMouse = event.getToolType(index) == MotionEvent.TOOL_TYPE_MOUSE
+        val x = event.getX(index)
+        val y = event.getY(index)
         if (isMouse && (MainActivity.lastMouseX != x || MainActivity.lastMouseY != y)) {
             MainActivity.lastMouseX = x
             MainActivity.lastMouseY = y
