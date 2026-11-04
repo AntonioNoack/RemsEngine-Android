@@ -23,10 +23,10 @@ class SurfaceView(private val ctx: MainActivity) : GLSurfaceView(ctx) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val index = event.actionIndex
         val pid = event.getPointerId(index)
-        val isMouse = event.getToolType(index) == MotionEvent.TOOL_TYPE_MOUSE
+        val actLikeMouse = event.pointerCount == 1
         val x = event.getX(index)
         val y = event.getY(index)
-        if (isMouse && (MainActivity.lastMouseX != x || MainActivity.lastMouseY != y)) {
+        if (actLikeMouse && (MainActivity.lastMouseX != x || MainActivity.lastMouseY != y)) {
             MainActivity.lastMouseX = x
             MainActivity.lastMouseY = y
             addEvent {
@@ -39,7 +39,7 @@ class SurfaceView(private val ctx: MainActivity) : GLSurfaceView(ctx) {
             MotionEvent.ACTION_POINTER_DOWN -> {
                 addEvent {
                     Touch.onTouchDown(pid, x, y)
-                    if (isMouse) Input.onMouseDown(ctx.osWindow, Key.BUTTON_LEFT, Time.nanoTime)
+                    if (actLikeMouse) Input.onMouseDown(ctx.osWindow, Key.BUTTON_LEFT, Time.nanoTime)
                     val window = GFX.someWindow.windowStack
                     val inFocus0 = window.inFocus0
                     val inFocusInput = inFocus0?.listOfHierarchy
@@ -74,7 +74,7 @@ class SurfaceView(private val ctx: MainActivity) : GLSurfaceView(ctx) {
             MotionEvent.ACTION_POINTER_UP -> {
                 addEvent {
                     Touch.onTouchUp(pid, x, y)
-                    if (isMouse) Input.onMouseUp(ctx.osWindow, Key.BUTTON_LEFT, Time.nanoTime)
+                    if (actLikeMouse) Input.onMouseUp(ctx.osWindow, Key.BUTTON_LEFT, Time.nanoTime)
                     // update mouse position, when the gesture is finished (no more touches down)?
                 }
             }
