@@ -12,6 +12,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.widget.EditText
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.GestureDetectorCompat
@@ -23,7 +24,8 @@ import me.anno.engine.WindowRenderFlags
 import me.anno.gpu.GFX
 import me.anno.gpu.GPUTasks
 import me.anno.input.Input
-import me.anno.loafborn.ui.components.createMainMenu
+import me.anno.input.Key
+import me.anno.loafborn.ui.components.mainmenu.createMainMenu
 import me.anno.remsengine.android.KeyMap.keyCodeMapping
 import me.anno.ui.Panel
 import me.anno.ui.base.groups.PropertyTablePanel
@@ -135,6 +137,20 @@ class MainActivity : AppCompatActivity() {
                 )
     }
 
+    private fun registerBackListener() {
+        onBackPressedDispatcher.addCallback(
+            owner = this, object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    val nanoTime = Time.nanoTime
+                    addEvent {
+                        Input.onKeyDown(osWindow, Key.KEY_ESCAPE, nanoTime)
+                        Input.onKeyUp(osWindow, Key.KEY_ESCAPE)
+                    }
+                }
+            }
+        )
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -144,6 +160,7 @@ class MainActivity : AppCompatActivity() {
         defineHome()
         defineFeatures()
         defineFolders()
+        registerBackListener()
 
         AndroidPlugin.onEnable()
 
@@ -153,6 +170,10 @@ class MainActivity : AppCompatActivity() {
         val handler = GestureHandler()
         detector = GestureDetectorCompat(this, handler)
         detector.setOnDoubleTapListener(handler)
+
+        val density = resources.displayMetrics.density
+        Input.maxClickDistance = 8f * density // ~8 dp
+        Input.minDragDistance = 16f * density // ~16 dp
     }
 
     private fun setupEngine() {

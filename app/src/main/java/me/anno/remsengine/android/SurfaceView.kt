@@ -19,42 +19,31 @@ import me.anno.ui.input.InputPanel
 @SuppressLint("ViewConstructor")
 class SurfaceView(private val ctx: MainActivity) : GLSurfaceView(ctx) {
 
+    var actLikeMouse = false
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val index = event.actionIndex
         val pid = event.getPointerId(index)
-        val actLikeMouse = event.pointerCount == 1
+
+        if (event.pointerCount == 1 && event.actionMasked == MotionEvent.ACTION_DOWN) {
+            actLikeMouse = true
+        } else if (event.pointerCount > 1) {
+            if (actLikeMouse) Input.onMouseCancel()
+            actLikeMouse = false
+        }
+
         val x = event.getX(index)
         val y = event.getY(index)
         if (actLikeMouse && (MainActivity.lastMouseX != x || MainActivity.lastMouseY != y)) {
             MainActivity.lastMouseX = x
             MainActivity.lastMouseY = y
-            addEvent {
-                Input.onMouseMove(ctx.osWindow, x, y)
-            }
-            // only if there is a single pointer?
+            addEvent { Input.onMouseMove(ctx.osWindow, x, y) }
         }
+
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN,
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                addEvent {
-                    Touch.onTouchDown(pid, x, y)
-                    if (actLikeMouse) Input.onMouseDown(ctx.osWindow, Key.BUTTON_LEFT, Time.nanoTime)
-                    val window = GFX.someWindow.windowStack
-                    val inFocus0 = window.inFocus0
-                    val inFocusInput = inFocus0?.listOfHierarchy
-                        ?.firstOrNull {
-                            it is InputPanel<*> &&
-                                    it.value != Unit && // button
-                                    it.value !is Boolean && // checkbox
-                                    it !is EnumInput && // handled via drop-down
-                                    it !is ColorInput // handled via custom color picker
-                        }
-                    if (inFocusInput is InputPanel<*>) {
-                        ctx.requestKeyboard(inFocus0, inFocusInput)
-                    }
-                }
-            }
+            MotionEvent.ACTION_POINTER_DOWN -> addEvent { executeTouchDown(pid, x, y) }
             MotionEvent.ACTION_MOVE -> {
                 val xs = FloatArray(event.pointerCount)
                 val ys = FloatArray(event.pointerCount)
@@ -81,5 +70,23 @@ class SurfaceView(private val ctx: MainActivity) : GLSurfaceView(ctx) {
         }
         ctx.detector.onTouchEvent(event)
         return true
+    }
+
+    private fun executeTouchDown(pid: Int, x: Float, y: Float) {
+        Touch.onTouchDown(pid, x, y)
+        if (actLikeMouse) Input.onMouseDown(ctx.osWindow, Key.BUTTON_LEFT, Time.nanoTime)
+        val window = GFX.someWindow.windowStack
+        val inFocus0 = window.inFocus0
+        val inFocusInput = inFocus0?.listOfHierarchy
+            ?.firstOrNull {
+                it is InputPanel<*> &&
+                        it.value != Unit && // button
+                        it.value !is Boolean && // checkbox
+                        it !is EnumInput && // handled via drop-down
+                        it !is ColorInput // handled via custom color picker
+            }
+        if (inFocusInput is InputPanel<*>) {
+            ctx.requestKeyboard(inFocus0, inFocusInput)
+        }
     }
 }
