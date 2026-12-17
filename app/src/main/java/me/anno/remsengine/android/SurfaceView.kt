@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.opengl.GLSurfaceView
 import android.view.MotionEvent
 import me.anno.Time
+import me.anno.bricks.ui.brickui.BrickEnumInput
 import me.anno.engine.Events.addEvent
 import me.anno.gpu.GFX
 import me.anno.input.Input
@@ -83,7 +84,8 @@ class SurfaceView(private val ctx: MainActivity) : GLSurfaceView(ctx) {
                         it.value != Unit && // button
                         it.value !is Boolean && // checkbox
                         it !is EnumInput && // handled via drop-down
-                        it !is ColorInput // handled via custom color picker
+                        it !is BrickEnumInput && // handled via drop-down
+                        it !is ColorInput// handled via custom color picker
             }
         if (inFocusInput is InputPanel<*>) {
             ctx.requestKeyboard(inFocus0, inFocusInput)
