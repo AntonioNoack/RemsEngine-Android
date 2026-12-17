@@ -11,6 +11,9 @@ import android.media.AudioManager;
 import android.media.AudioTrack;
 import android.os.Build;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
 import java.util.ArrayDeque;
@@ -20,6 +23,8 @@ import java.util.Map;
 
 @SuppressWarnings("unused")
 public class AL {
+
+    private static final Logger LOGGER = LogManager.getLogger(AL.class);
 
     // ------------------------------------------------------------
     // Configuration
@@ -41,8 +46,10 @@ public class AL {
     private static final int AL_POSITION = 0x1004;
     private static final int AL_PITCH = 0x1003;
     private static final int AL_LOOPING = 0x1007;
+    private static final int AL_SOURCE_RELATIVE = 0x202;
     private static final int AL_BUFFER = 0x1009;
     private static final int AL_GAIN = 0x100A;
+    private static final int AL_VELOCITY = 0x1006;
     private static final int AL_ORIENTATION = 0x100F;
 
     private static final int AL_SOURCE_STATE = 0x1010;
@@ -61,6 +68,10 @@ public class AL {
     private static final int AL_NONE = 0;
     private static final int AL_INVERSE_DISTANCE = 0xD001;
     private static final int AL_LINEAR_DISTANCE = 0xD003;
+    private static final int AL_EXPONENT_DISTANCE = 0xD005;
+    private static final int AL_INVERSE_DISTANCE_CLAMPED = 0xD002;
+    private static final int AL_LINEAR_DISTANCE_CLAMPED = 0xD004;
+    private static final int AL_EXPONENT_DISTANCE_CLAMPED = 0xD006;
 
     private static final long DEVICE_POINTER = 1L << 16;
 
@@ -123,6 +134,7 @@ public class AL {
 
         boolean looping;
         boolean staticProcessed;
+        boolean relative;
     }
 
     // ------------------------------------------------------------
@@ -179,8 +191,7 @@ public class AL {
         return true;
     }
 
-    public static void alcGetIntegerv(
-            long device, int type, int[] answer) {
+    public static void alcGetIntegerv(long device, int type, int[] answer) {
 
         if (answer == null || answer.length == 0)
             return;
@@ -188,8 +199,9 @@ public class AL {
         if (type == ALC_CONNECTED) {
             answer[0] = 1;
         } else {
+            LOGGER.warn("alcGetIntegerv: unsupported ALC parameter");
             throw new IllegalArgumentException(
-                    "Unknown OpenAL type " + type);
+                    "alcGetIntegerv: unsupported ALC parameter");
         }
     }
 
@@ -197,7 +209,8 @@ public class AL {
     // Errors
     // ------------------------------------------------------------
 
-    private static void setError(int value) {
+    private static void setError(int value, String message) {
+        LOGGER.warn(message);
         if (error == AL_NO_ERROR)
             error = value;
     }
@@ -218,9 +231,13 @@ public class AL {
         synchronized (lock) {
             if (model != AL_NONE &&
                     model != AL_LINEAR_DISTANCE &&
-                    model != AL_INVERSE_DISTANCE) {
+                    model != AL_INVERSE_DISTANCE &&
+                    model != AL_EXPONENT_DISTANCE &&
+                    model != AL_LINEAR_DISTANCE_CLAMPED &&
+                    model != AL_INVERSE_DISTANCE_CLAMPED &&
+                    model != AL_EXPONENT_DISTANCE_CLAMPED) {
 
-                setError(AL_INVALID_ENUM);
+                setError(AL_INVALID_ENUM, "alDistanceModel received an unsupported distance model.");
                 return;
             }
 
@@ -231,14 +248,20 @@ public class AL {
     public static void alListener3f(
             int key, float x, float y, float z) {
 
+        if (key == AL_VELOCITY) {
+            LOGGER.warn("Doppler effect is not supported (listener)");
+            return;
+        }
+
         synchronized (lock) {
+
             if (key != AL_POSITION) {
-                setError(AL_INVALID_ENUM);
+                setError(AL_INVALID_ENUM, "alListener3f only supports AL_POSITION for listener vector properties.");
                 return;
             }
 
             if (!isFinite(x) || !isFinite(y) || !isFinite(z)) {
-                setError(AL_INVALID_VALUE);
+                setError(AL_INVALID_VALUE, "alListener3f requires finite x, y, and z coordinates.");
                 return;
             }
 
@@ -251,12 +274,12 @@ public class AL {
     public static void alListenerfv(int key, float[] data) {
         synchronized (lock) {
             if (key != AL_ORIENTATION) {
-                setError(AL_INVALID_ENUM);
+                setError(AL_INVALID_ENUM, "alListenerfv only supports AL_ORIENTATION for listener float-array properties.");
                 return;
             }
 
             if (data == null || data.length < 6) {
-                setError(AL_INVALID_VALUE);
+                setError(AL_INVALID_VALUE, "alListenerfv requires an array containing at least six orientation values.");
             }
 
             // Orientation is intentionally ignored.
@@ -265,7 +288,7 @@ public class AL {
     }
 
     private static float attenuation(Source s) {
-        if (distanceModel == AL_NONE)
+        if (distanceModel == AL_NONE || !s.relative)
             return 1f;
 
         float dx = s.x - listenerX;
@@ -277,9 +300,10 @@ public class AL {
         float ref = s.referenceDistance;
         float max = s.maxDistance;
 
-        distance = Math.max(ref, Math.min(distance, max));
+        distance = clamp(distance, ref, max);
 
-        if (distanceModel == AL_LINEAR_DISTANCE) {
+        if (distanceModel == AL_LINEAR_DISTANCE ||
+                distanceModel == AL_LINEAR_DISTANCE_CLAMPED) {
             if (max <= ref)
                 return distance <= ref ? 1f : 0f;
 
@@ -309,7 +333,7 @@ public class AL {
     public static void alGenBuffers(IntBuffer ids) {
         if (ids == null) {
             synchronized (lock) {
-                setError(AL_INVALID_VALUE);
+                setError(AL_INVALID_VALUE, "alGenBuffers requires a non-null IntBuffer for the generated buffer IDs.");
             }
             return;
         }
@@ -321,12 +345,12 @@ public class AL {
     public static void alDeleteBuffers(int id) {
         synchronized (lock) {
             if (!buffers.containsKey(id)) {
-                setError(AL_INVALID_NAME);
+                setError(AL_INVALID_NAME, "alDeleteBuffers cannot delete a buffer ID that has not been generated.");
                 return;
             }
 
             if (isBufferAttached(id)) {
-                setError(AL_INVALID_OPERATION);
+                setError(AL_INVALID_OPERATION, "alDeleteBuffers cannot delete a buffer that is attached to a source.");
                 return;
             }
 
@@ -337,7 +361,7 @@ public class AL {
     public static void alDeleteBuffers(IntBuffer ids) {
         if (ids == null) {
             synchronized (lock) {
-                setError(AL_INVALID_VALUE);
+                setError(AL_INVALID_VALUE, "alDeleteBuffers requires a non-null IntBuffer containing buffer IDs.");
             }
             return;
         }
@@ -349,12 +373,12 @@ public class AL {
                 int id = copy.get();
 
                 if (!buffers.containsKey(id)) {
-                    setError(AL_INVALID_NAME);
+                    setError(AL_INVALID_NAME, "alDeleteBuffers encountered an ID that does not refer to an existing buffer.");
                     continue;
                 }
 
                 if (isBufferAttached(id)) {
-                    setError(AL_INVALID_OPERATION);
+                    setError(AL_INVALID_OPERATION, "alDeleteBuffers skipped a buffer because it is still attached to a source.");
                     continue;
                 }
 
@@ -375,35 +399,37 @@ public class AL {
         return false;
     }
 
-    public static void alBufferData(
-            int id, int format, ShortBuffer data, int frequency) {
-
+    public static void alBufferData(int id, int format, ShortBuffer data, int frequency) {
         synchronized (lock) {
             Buffer b = buffers.get(id);
 
             if (b == null) {
-                setError(AL_INVALID_NAME);
+                setError(AL_INVALID_NAME, "alBufferData cannot upload data because the specified buffer does not exist.");
                 return;
             }
 
             if (isBufferAttached(id)) {
-                setError(AL_INVALID_OPERATION);
+                setError(AL_INVALID_OPERATION, "alBufferData cannot replace the data of a buffer that is attached to a source.");
                 return;
             }
 
-            if (data == null || frequency <= 0) {
-                setError(AL_INVALID_VALUE);
+            if (data == null) {
+                setError(AL_INVALID_VALUE, "alBufferData requires a non-null ShortBuffer containing PCM samples.");
+                return;
+            }
+
+            if (frequency <= 0) {
+                setError(AL_INVALID_VALUE, "alBufferData requires a sample frequency greater than zero.");
                 return;
             }
 
             int channels;
-
             if (format == AL_FORMAT_MONO16) {
                 channels = 1;
             } else if (format == AL_FORMAT_STEREO16) {
                 channels = 2;
             } else {
-                setError(AL_INVALID_ENUM);
+                setError(AL_INVALID_ENUM, "alBufferData supports only mono 16-bit and stereo 16-bit PCM formats.");
                 return;
             }
 
@@ -411,7 +437,7 @@ public class AL {
 
             if (copy.remaining() == 0 ||
                     copy.remaining() % channels != 0) {
-                setError(AL_INVALID_VALUE);
+                setError(AL_INVALID_VALUE, "alBufferData requires at least one complete PCM frame; stereo data must contain pairs of samples.");
                 return;
             }
 
@@ -439,7 +465,7 @@ public class AL {
     public static void alGenSources(IntBuffer ids) {
         if (ids == null) {
             synchronized (lock) {
-                setError(AL_INVALID_VALUE);
+                setError(AL_INVALID_VALUE, "alGenSources requires a non-null IntBuffer for the generated source IDs.");
             }
             return;
         }
@@ -453,7 +479,7 @@ public class AL {
             Source s = sources.remove(id);
 
             if (s == null) {
-                setError(AL_INVALID_NAME);
+                setError(AL_INVALID_NAME, "alDeleteSources cannot delete a source ID that has not been generated.");
                 return;
             }
 
@@ -467,7 +493,7 @@ public class AL {
     public static void alDeleteSources(IntBuffer ids) {
         if (ids == null) {
             synchronized (lock) {
-                setError(AL_INVALID_VALUE);
+                setError(AL_INVALID_VALUE, "alDeleteSources requires a non-null IntBuffer containing source IDs.");
             }
             return;
         }
@@ -480,7 +506,7 @@ public class AL {
                 Source s = sources.remove(id);
 
                 if (s == null) {
-                    setError(AL_INVALID_NAME);
+                    setError(AL_INVALID_NAME, "alDeleteSources encountered an ID that does not refer to an existing source.");
                     continue;
                 }
 
@@ -497,7 +523,7 @@ public class AL {
             Source s = sources.get(id);
 
             if (s == null) {
-                setError(AL_INVALID_NAME);
+                setError(AL_INVALID_NAME, "alSourcei cannot modify a source that does not exist.");
                 return;
             }
 
@@ -506,15 +532,19 @@ public class AL {
                     s.looping = value != 0;
                     break;
 
+                case AL_SOURCE_RELATIVE:
+                    s.relative = value != 0;
+                    break;
+
                 case AL_BUFFER:
                     if (s.state == AL_PLAYING ||
                             s.state == AL_PAUSED) {
-                        setError(AL_INVALID_OPERATION);
+                        setError(AL_INVALID_OPERATION, "alSourcei cannot assign or replace AL_BUFFER while the source is playing or paused.");
                         return;
                     }
 
                     if (value != 0 && !buffers.containsKey(value)) {
-                        setError(AL_INVALID_NAME);
+                        setError(AL_INVALID_NAME, "alSourcei cannot attach the requested buffer because that buffer does not exist.");
                         return;
                     }
 
@@ -528,7 +558,7 @@ public class AL {
                     break;
 
                 default:
-                    setError(AL_INVALID_ENUM);
+                    setError(AL_INVALID_ENUM, "alSourcei received an unsupported source integer property; supported properties are AL_LOOPING and AL_BUFFER.");
             }
         }
     }
@@ -538,19 +568,19 @@ public class AL {
             Source s = sources.get(id);
 
             if (s == null) {
-                setError(AL_INVALID_NAME);
+                setError(AL_INVALID_NAME, "alSourcef cannot modify a source that does not exist.");
                 return;
             }
 
             if (!isFinite(value)) {
-                setError(AL_INVALID_VALUE);
+                setError(AL_INVALID_VALUE, "alSourcef requires a finite floating-point value.");
                 return;
             }
 
             switch (key) {
                 case AL_GAIN:
                     if (value < 0f) {
-                        setError(AL_INVALID_VALUE);
+                        setError(AL_INVALID_VALUE, "alSourcef requires AL_GAIN to be zero or greater.");
                         return;
                     }
                     s.gain = value;
@@ -558,7 +588,7 @@ public class AL {
 
                 case AL_PITCH:
                     if (value <= 0f) {
-                        setError(AL_INVALID_VALUE);
+                        setError(AL_INVALID_VALUE, "alSourcef requires AL_PITCH to be greater than zero.");
                         return;
                     }
                     s.pitch = value;
@@ -566,7 +596,7 @@ public class AL {
 
                 case AL_REFERENCE_DISTANCE:
                     if (value <= 0f) {
-                        setError(AL_INVALID_VALUE);
+                        setError(AL_INVALID_VALUE, "alSourcef requires AL_REFERENCE_DISTANCE to be greater than zero.");
                         return;
                     }
                     s.referenceDistance = value;
@@ -576,23 +606,22 @@ public class AL {
 
                 case AL_MAX_DISTANCE:
                     if (value <= 0f) {
-                        setError(AL_INVALID_VALUE);
+                        setError(AL_INVALID_VALUE, "alSourcef requires AL_MAX_DISTANCE to be greater than zero.");
                         return;
                     }
-                    s.maxDistance = Math.max(
-                            value, s.referenceDistance);
+                    s.maxDistance = Math.max(value, s.referenceDistance);
                     break;
 
                 case AL_ROLLOFF_FACTOR:
                     if (value < 0f) {
-                        setError(AL_INVALID_VALUE);
+                        setError(AL_INVALID_VALUE, "alSourcef requires AL_ROLLOFF_FACTOR to be zero or greater.");
                         return;
                     }
                     s.rolloff = value;
                     break;
 
                 default:
-                    setError(AL_INVALID_ENUM);
+                    setError(AL_INVALID_ENUM, "alSourcef received an unsupported source float property; supported properties are AL_GAIN, AL_PITCH, AL_REFERENCE_DISTANCE, AL_MAX_DISTANCE, and AL_ROLLOFF_FACTOR.");
             }
         }
     }
@@ -600,21 +629,26 @@ public class AL {
     public static void alSource3f(
             int id, int key, float x, float y, float z) {
 
+        if (key == AL_VELOCITY) {
+            LOGGER.warn("Doppler effect is not supported (source)");
+            return;
+        }
+
         synchronized (lock) {
             Source s = sources.get(id);
 
             if (s == null) {
-                setError(AL_INVALID_NAME);
+                setError(AL_INVALID_NAME, "alSource3f cannot modify a source that does not exist.");
                 return;
             }
 
             if (key != AL_POSITION) {
-                setError(AL_INVALID_ENUM);
+                setError(AL_INVALID_ENUM, "alSource3f only supports AL_POSITION for source vector properties.");
                 return;
             }
 
             if (!isFinite(x) || !isFinite(y) || !isFinite(z)) {
-                setError(AL_INVALID_VALUE);
+                setError(AL_INVALID_VALUE, "alSource3f requires finite x, y, and z coordinates.");
                 return;
             }
 
@@ -633,12 +667,12 @@ public class AL {
             Source s = sources.get(source);
 
             if (s == null || !buffers.containsKey(buffer)) {
-                setError(AL_INVALID_NAME);
+                setError(AL_INVALID_NAME, "alSourceQueueBuffers requires both an existing source and an existing buffer.");
                 return;
             }
 
             if (s.staticBuffer != 0) {
-                setError(AL_INVALID_OPERATION);
+                setError(AL_INVALID_OPERATION, "alSourceQueueBuffers cannot queue streaming buffers on a source that already has a static AL_BUFFER attached.");
                 return;
             }
 
@@ -651,7 +685,7 @@ public class AL {
 
         if (bufferIds == null) {
             synchronized (lock) {
-                setError(AL_INVALID_VALUE);
+                setError(AL_INVALID_VALUE, "alSourceQueueBuffers requires a non-null IntBuffer containing buffer IDs.");
             }
             return;
         }
@@ -660,12 +694,12 @@ public class AL {
             Source s = sources.get(source);
 
             if (s == null) {
-                setError(AL_INVALID_NAME);
+                setError(AL_INVALID_NAME, "alSourceQueueBuffers cannot queue buffers because the specified source does not exist.");
                 return;
             }
 
             if (s.staticBuffer != 0) {
-                setError(AL_INVALID_OPERATION);
+                setError(AL_INVALID_OPERATION, "alSourceQueueBuffers cannot queue streaming buffers while a static AL_BUFFER is attached to the source.");
                 return;
             }
 
@@ -673,7 +707,7 @@ public class AL {
 
             while (copy.hasRemaining()) {
                 if (!buffers.containsKey(copy.get())) {
-                    setError(AL_INVALID_NAME);
+                    setError(AL_INVALID_NAME, "alSourceQueueBuffers found a buffer ID that does not refer to an existing buffer; no buffers were queued.");
                     return;
                 }
             }
@@ -690,12 +724,12 @@ public class AL {
             Source s = sources.get(source);
 
             if (s == null) {
-                setError(AL_INVALID_NAME);
+                setError(AL_INVALID_NAME, "alSourceUnqueueBuffers cannot unqueue buffers from a source that does not exist.");
                 return 0;
             }
 
             if (s.staticBuffer != 0 || s.processed.isEmpty()) {
-                setError(AL_INVALID_VALUE);
+                setError(AL_INVALID_VALUE, "alSourceUnqueueBuffers requires a streaming source with at least one processed buffer; static buffers cannot be unqueued.");
                 return 0;
             }
 
@@ -707,7 +741,7 @@ public class AL {
 
         if (bufferIds == null) {
             synchronized (lock) {
-                setError(AL_INVALID_VALUE);
+                setError(AL_INVALID_VALUE, "alSourceUnqueueBuffers cannot unqueue more buffers than the source has processed.");
             }
             return;
         }
@@ -716,13 +750,13 @@ public class AL {
             Source s = sources.get(source);
 
             if (s == null) {
-                setError(AL_INVALID_NAME);
+                setError(AL_INVALID_NAME, "alSourceUnqueueBuffers cannot unqueue buffers from a source that does not exist.");
                 return;
             }
 
             if (s.staticBuffer != 0 ||
                     bufferIds.remaining() > s.processed.size()) {
-                setError(AL_INVALID_VALUE);
+                setError(AL_INVALID_VALUE, "alSourceUnqueueBuffers requested more processed buffers than are available, or the source uses a static buffer.");
                 return;
             }
 
@@ -761,7 +795,7 @@ public class AL {
             Source s = sources.get(id);
 
             if (s == null) {
-                setError(AL_INVALID_NAME);
+                setError(AL_INVALID_NAME, "alSourcePlay cannot start playback because the specified source does not exist.");
                 return;
             }
 
@@ -775,7 +809,7 @@ public class AL {
 
             if (s.staticBuffer != 0 &&
                     !buffers.containsKey(s.staticBuffer)) {
-                setError(AL_INVALID_NAME);
+                setError(AL_INVALID_NAME, "alSourcePlay cannot start playback because the source's attached static buffer no longer exists.");
                 return;
             }
 
@@ -789,7 +823,7 @@ public class AL {
             Source s = sources.get(id);
 
             if (s == null) {
-                setError(AL_INVALID_NAME);
+                setError(AL_INVALID_NAME, "alSourcePause cannot pause a source that does not exist.");
                 return;
             }
 
@@ -803,7 +837,7 @@ public class AL {
             Source s = sources.get(id);
 
             if (s == null) {
-                setError(AL_INVALID_NAME);
+                setError(AL_INVALID_NAME, "alSourceStop cannot stop a source that does not exist.");
                 return;
             }
 
@@ -824,7 +858,7 @@ public class AL {
             Source s = sources.get(id);
 
             if (s == null) {
-                setError(AL_INVALID_NAME);
+                setError(AL_INVALID_NAME, "alSourceRewind cannot rewind a source that does not exist.");
                 return;
             }
 
@@ -838,7 +872,7 @@ public class AL {
             Source s = sources.get(id);
 
             if (s == null) {
-                setError(AL_INVALID_NAME);
+                setError(AL_INVALID_NAME, "alGetSourcei cannot query a source that does not exist.");
                 return 0;
             }
 
@@ -857,7 +891,7 @@ public class AL {
                             : s.processed.size();
 
                 default:
-                    setError(AL_INVALID_ENUM);
+                    setError(AL_INVALID_ENUM, "alGetSourcei received an unsupported query property; use AL_SOURCE_STATE, AL_BUFFERS_QUEUED, or AL_BUFFERS_PROCESSED.");
                     return 0;
             }
         }
@@ -1015,8 +1049,10 @@ public class AL {
                 AudioFormat.CHANNEL_OUT_STEREO,
                 AudioFormat.ENCODING_PCM_16BIT);
 
-        if (minBuffer <= 0)
+        if (minBuffer <= 0) {
+            LOGGER.error("createAudioTrack: AudioTrack minimum buffer size is invalid");
             return null;
+        }
 
         AudioTrack track = null;
 
@@ -1053,6 +1089,7 @@ public class AL {
             }
 
             if (track.getState() != AudioTrack.STATE_INITIALIZED) {
+                LOGGER.error("createAudioTrack: AudioTrack initialization failed");
                 track.release();
                 return null;
             }
@@ -1061,6 +1098,7 @@ public class AL {
             return track;
 
         } catch (RuntimeException e) {
+            LOGGER.error("createAudioTrack: AudioTrack creation or start failed");
             if (track != null) {
                 try {
                     track.release();
@@ -1098,7 +1136,7 @@ public class AL {
         AudioTrack track = createAudioTrack();
 
         if (track == null) {
-            setError(AL_INVALID_OPERATION);
+            setError(AL_INVALID_OPERATION, "startAudio could not create an initialized Android AudioTrack; playback has not started.");
             return;
         }
 
@@ -1172,6 +1210,7 @@ public class AL {
                 try {
                     written = track.write(output, offset, output.length - offset);
                 } catch (RuntimeException e) {
+                    LOGGER.error("mixLoop: AudioTrack.write failed");
                     written = -1;
                 }
 
