@@ -52,11 +52,6 @@ import kotlin.math.min
 import kotlin.system.exitProcess
 import kotlin.test.assertTrue
 
-// todo create some small games to show our engine's capabilities
-//  - most 2d, because mobile
-//  - some easy 3d
-//  best just port them from our tests section
-
 class MainActivity : AppCompatActivity() {
 
     private val renderer = Renderer()

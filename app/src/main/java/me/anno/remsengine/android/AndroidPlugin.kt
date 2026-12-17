@@ -14,6 +14,8 @@ import me.anno.fonts.FontStats
 import me.anno.fonts.signeddistfields.Contour
 import me.anno.fonts.signeddistfields.Contours
 import me.anno.fonts.signeddistfields.edges.LinearSegment
+import me.anno.gpu.GPUTasks.addGPUTask
+import me.anno.gpu.texture.Texture2D
 import me.anno.image.Image
 import me.anno.image.ImageCache
 import me.anno.image.ImageStreamWriter
@@ -23,6 +25,7 @@ import me.anno.io.MediaMetadata
 import me.anno.maths.geometry.MarchingSquares
 import me.anno.utils.types.Booleans.toInt
 import me.anno.utils.types.Strings.joinChars
+import me.anno.video.VideoCache
 import org.joml.AABBf
 import org.joml.Vector2f
 import java.io.File
@@ -59,6 +62,24 @@ object AndroidPlugin : Plugin() {
             }
         }
 
+        VideoCache.generateImageTexture = { file, callback ->
+            file.inputStream { stream, ex ->
+                if (stream != null) {
+                    val bitmap = BitmapFactory.decodeStream(stream)
+                    val values = IntArray(bitmap.width * bitmap.height)
+                    bitmap.getPixels(values, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                    flipVertically(values, bitmap.width, bitmap.height)
+                    addGPUTask(file.absolutePath, bitmap.width, bitmap.height) {
+                        val image = Texture2D(file.absolutePath, bitmap.width, bitmap.height, 1)
+                        image.createBGRA(values, checkRedundancy = false)
+                        image.numChannels = if (bitmap.hasAlpha()) 4 else 3
+                        bitmap.recycle()
+                        callback.ok(image)
+                    }
+                } else callback.err(ex)
+            }
+        }
+
         Image.writeImageImpl = ImageStreamWriter(this::writeImage)
 
         FontStats.getDefaultFontSizeImpl = {
@@ -68,6 +89,19 @@ object AndroidPlugin : Plugin() {
         FontStats.queryInstalledFontsImpl = ::getFonts
         FontStats.getTextGeneratorImpl = ::TextGeneratorImpl
         Contour.calculateContoursImpl = ::createContours
+    }
+
+    private fun flipVertically(values: IntArray, width: Int, height: Int) {
+        for (y0 in 0 until height.shr(1)) {
+            val y1 = height - 1 - y0
+            var i1 = y1 * width
+            for (i0 in y0 * width until (y0 + 1) * width) {
+                val tmp = values[i0]
+                values[i0] = values[i1]
+                values[i1] = tmp
+                i1++
+            }
+        }
     }
 
     private fun createContours(font: Font, codepoint: Int): Contours {

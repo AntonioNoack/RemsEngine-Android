@@ -55,4 +55,7 @@ public class AL {
         }
     }
 
+    public static void alDistanceModel(int model) {
+    }
+
 }
