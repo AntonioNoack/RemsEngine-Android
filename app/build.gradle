@@ -1,16 +1,15 @@
 plugins {
     id 'com.android.application'
-    id 'kotlin-android'
 }
 
 android {
 
-    compileSdk 36
+    compileSdk 37
 
     defaultConfig {
         applicationId "me.anno.loafborn"
-        minSdkVersion 21
-        targetSdk 36
+        minSdkVersion 23
+        targetSdk 37
         versionCode 1
         versionName "1.0"
 
@@ -37,9 +36,9 @@ android {
         targetCompatibility JavaVersion.VERSION_1_8
     }
 
-    kotlinOptions {
+    /*kotlinOptions {
         jvmTarget = '1.8'
-    }
+    }*/
 
     packagingOptions {
         resources {
@@ -51,7 +50,7 @@ android {
 
     packaging {
         resources {
-            merges += ['lang/de.lang', 'lang/en.lang', 'icon.ico', 'icon.png', 'icon.obj']
+            merges += ['lang/de.lang', 'lang/en.lang', 'lang/es.lang', 'lang/it.lang', 'icon.ico', 'icon.png', 'icon.obj']
         }
     }
 
@@ -65,8 +64,7 @@ dependencies {
     implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version"
     implementation "org.jetbrains.kotlin:kotlin-reflect"
     implementation "org.jetbrains.kotlin:kotlin-test"
-    implementation 'androidx.appcompat:appcompat:1.7.1'
-    implementation 'com.google.android.material:material:1.12.0'
+    implementation 'androidx.appcompat:appcompat:1.8.0'
 
     //noinspection GradlePath
     implementation files('../../RemsEngine/out/artifacts/Android/RemsEngine.jar')
